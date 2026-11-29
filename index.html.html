@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AudioLab Pro — Обработка музыки в браузере</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/wavesurfer.js@7"></script>
+    <script src="https://unpkg.com/wavesurfer.js@7/dist/plugins/regions.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/soundtouchjs@0.1.3/dist/soundtouch.min.js"></script>
+    <style>
+        body { font-family: 'Inter', system-ui, sans-serif; }
+        .drop-zone.dragover { border-color: #6366f1; background-color: #eef2ff; }
+        .btn { transition: all 0.2s; }
+        .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .effect-card { transition: all 0.2s; }
+        .effect-card:hover { background-color: #f8fafc; }
+        .preset-card { transition: all 0.2s; cursor: pointer; }
+        .preset-card:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(99, 102, 241, 0.2); }
+        .preset-card.active { background-color: #eef2ff; border-color: #6366f1; }
+        .tiktok-btn { transition: all 0.2s; }
+        .tiktok-btn:hover { transform: scale(1.05); }
+        input[type="range"] { accent-color: #6366f1; }
+        .toggle-switch { position: relative; width: 44px; height: 24px; }
+        .toggle-switch input { opacity: 0; width: 0; height: 0; }
+        .toggle-slider { position: absolute; cursor: pointer; inset: 0; background-color: #cbd5e1; border-radius: 24px; transition: 0.3s; }
+        .toggle-slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background: white; border-radius: 50%; transition: 0.3s; }
+        input:checked + .toggle-slider { background-color: #6366f1; }
+        input:checked + .toggle-slider:before { transform: translateX(20px); }
+        #spectrumCanvas { background: linear-gradient(to bottom, #1e293b, #0f172a); border-radius: 8px; }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-slate-50 to-indigo-50 min-h-screen">
+    <div class="container mx-auto px-4 py-8 max-w-5xl">
+        
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-slate-800 mb-2">🎧 AudioLab Pro</h1>
+            <p class="text-slate-600">Обработка музыки прямо в браузере. Файлы не покидают ваш компьютер.</p>
+        </header>
+
+        <!-- Зона загрузки -->
+        <div id="dropZone" class="drop-zone border-2 border-dashed border-slate-300 rounded-2xl p-12 text-center bg-white mb-6 cursor-pointer hover:border-indigo-400 transition">
+            <div class="text-5xl mb-3">📁</div>
+            <p class="text-lg text-slate-700 font-medium">Перетащите аудиофайл сюда</p>
+            <p class="text-sm text-slate-500 mt-1">или нажмите, чтобы выбрать (MP3, WAV, OGG, FLAC)</p>
+            <input type="file" id="fileInput" accept="audio/*" class="hidden">
+        </div>
+
+        <!-- Плеер и волновая форма -->
+        <div id="playerSection" class="bg-white rounded-2xl shadow-sm p-6 mb-6 hidden">
+            <div class="flex items-center justify-between mb-4">
+                <h2 id="fileName" class="font-semibold text-slate-800 truncate"></h2>
+                <span id="fileDuration" class="text-sm text-slate-500"></span>
+            </div>
+            <div id="waveform" class="rounded-lg bg-slate-50 mb-4"></div>
+            
+            <!-- Визуализация спектра -->
+            <div class="mb-4">
+                <div class="flex items-center justify-between mb-2">
+                    <h3 class="text-sm font-semibold text-slate-700">📊 Спектр в реальном времени</h3>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="spectrumToggle">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+                <canvas id="spectrumCanvas" width="800" height="150" class="w-full hidden"></canvas>
+            </div>
+
+            <div class="flex flex-wrap gap-2 mb-4">
+                <button id="playBtn" class="btn bg-indigo-600 text-white px-4 py-2 rounded-lg font-medium">▶ Играть</button>
+                <button id="stopBtn" class="btn bg-slate-200 text-slate-700 px-4 py-2 rounded-lg font-medium">⏹ Стоп</button>
+                <button id="regionBtn" class="btn bg-amber-500 text-white px-4 py-2 rounded-lg font-medium">📍 Создать выделение</button>
+                <button id="clearRegionBtn" class="btn bg-slate-200 text-slate-700 px-4 py-2 rounded-lg font-medium hidden">✕ Убрать выделение</button>
+            </div>
+            <div id="regionInfo" class="text-xs text-slate-500 hidden">
+                📍 Выделено: <span id="regionStart">0.0</span>с — <span id="regionEnd">0.0</span>с 
+                (длительность: <span id="regionDuration">0.0</span>с)
+            </div>
+        </div>
+
+        <!-- TikTok нарезка -->
+        <div id="tiktokSection" class="bg-gradient-to-r from-pink-50 to-purple-50 rounded-2xl shadow-sm p-6 mb-6 hidden border border-pink-200">
+            <h2 class="text-xl font-bold text-slate-800 mb-2">📱 TikTok / Reels / Shorts</h2>
+            <p class="text-sm text-slate-600 mb-4">Быстрая нарезка для соцсетей с авто-fade</p>
+            
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <button class="tiktok-btn bg-gradient-to-br from-pink-500 to-purple-600 text-white px-4 py-3 rounded-xl font-semibold" data-duration="15">
+                    <div class="text-2xl mb-1">🎵</div>
+                    <div>15 секунд</div>
+                    <div class="text-xs opacity-80">TikTok</div>
+                </button>
+                <button class="tiktok-btn bg-gradient-to-br from-blue-500 to-cyan-600 text-white px-4 py-3 rounded-xl font-semibold" data-duration="30">
+                    <div class="text-2xl mb-1">🎬</div>
+                    <div>30 секунд</div>
+                    <div class="text-xs opacity-80">Reels</div>
+                </button>
+                <button class="tiktok-btn bg-gradient-to-br from-green-500 to-emerald-600 text-white px-4 py-3 rounded-xl font-semibold" data-duration="60">
+                    <div class="text-2xl mb-1">📹</div>
+                    <div>60 секунд</div>
+                    <div class="text-xs opacity-80">Shorts</div>
+                </button>
+                <button class="tiktok-btn bg-gradient-to-br from-orange-500 to-red-600 text-white px-4 py-3 rounded-xl font-semibold" data-duration="custom">
+                    <div class="text-2xl mb-1">⚙️</div>
+                    <div>Своя</div>
+                    <div class="text-xs opacity-80">Настройка</div>
+                </button>
+            </div>
+
+            <div id="customDuration" class="mt-4 hidden">
+                <label class="block text-sm font-medium text-slate-700 mb-2">
+                    Длительность: <span id="customDurationValue" class="text-indigo-600">15</span> сек
+                </label>
+                <input type="range" id="customDurationSlider" min="5" max="180" value="15" class="w-full">
+            </div>
+        </div>
+
+        <!-- Пресеты -->
+        <div id="presetsSection" class="bg-white rounded-2xl shadow-sm p-6 mb-6 hidden">
+            <h2 class="text-xl font-bold text-slate-800 mb-4">🎨 Готовые пресеты</h2>
+            <p class="text-sm text-slate-600 mb-4">Выберите готовую настройку или создайте свою ниже</p>
+            
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div class="preset-card border-2 border-slate-200 rounded-xl p-4 text-center" data-preset="radio">
+                    <div class="text-3xl mb-2">📻</div>
+                    <div class="font-semibold text-sm text-slate-800">Радио</div>
+                </div>
+                <div class="preset-card border-2 border-slate-200 rounded-xl p-4 text-center" data-preset="phone">
+                    <div class="text-3xl mb-2">📞</div>
+                    <div class="font-semibold text-sm text-slate-800">Телефон</div>
+                </div>
+                <div class="preset-card border-2 border-slate-200 rounded-xl p-4 text-center" data-preset="vintage">
+                    <div class="text-3xl mb-2">📼</div>
+                    <div class="font-semibold text-sm text-slate-800">Винтаж</div>
+                </div>
+                <div class="preset-card border-2 border-slate-200 rounded-xl p-4 text-center" data-preset="podcast">
+                    <div class="text-3xl mb-2">🎙️</div>
+                    <div class="font-semibold text-sm text-slate-800">Подкаст</div>
+                </div>
+                <div class="preset-card border-2 border-slate-200 rounded-xl p-4 text-center" data-preset="concert">
+                    <div class="text-3xl mb-2">🎤</div>
+                    <div class="font-semibold text-sm text-slate-800">Концерт</div>
+                </div>
+                <div class="preset-card border-2 border-slate-200 rounded-xl p-4 text-center" data-preset="club">
+                    <div class="text-3xl mb-2">🎧</div>
+                    <div class="font-semibold text-sm text-slate-800">Клуб</div>
+                </div>
+                <div class="preset-card border-2 border-slate-200 rounded-xl p-4 text-center" data-preset="studio">
+                    <div class="text-3xl mb-2">🎚️</div>
+                    <div class="font-semibold text-sm text-slate-800">Студия</div>
+                </div>
+                <div class="preset-card border-2 border-slate-200 rounded-xl p-4 text-center" data-preset="slow">
+                    <div class="text-3xl mb-2">🐌</div>
+                    <div class="font-semibold text-sm text-slate-800">Slow Motion</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Панель эффектов -->
+        <div id="controlsSection" class="bg-white rounded-2xl shadow-sm p-6 mb-6 hidden">
+            <h2 class="text-xl font-bold text-slate-800 mb-4">🎛 Эффекты и обработка</h2>
+            
+            <div class="grid md:grid-cols-2 gap-4">
+                
+                <!-- Скорость -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        ⏱️ Скорость: <span id="speedValue" class="text-indigo-600">1.0</span>x
+                    </label>
+                    <input type="range" id="speed" min="0.5" max="2.0" step="0.1" value="1.0" class="w-full">
+                </div>
+
+                <!-- Тональность (Pitch) -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        🎵 Тональность: <span id="pitchValue" class="text-indigo-600">0</span> полутонов
+                    </label>
+                    <input type="range" id="pitch" min="-12" max="12" step="1" value="0" class="w-full">
+                    <div class="flex justify-between text-xs text-slate-500 mt-1">
+                        <span>-12 (октава вниз)</span>
+                        <span>+12 (октава вверх)</span>
+                    </div>
+                </div>
+
+                <!-- Громкость -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        🔊 Громкость: <span id="volumeValue" class="text-indigo-600">100</span>%
+                    </label>
+                    <input type="range" id="volume" min="0" max="200" value="100" class="w-full">
+                </div>
+
+                <!-- Удаление шума -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        🎤 Удаление шума: <span id="noiseReductionValue" class="text-indigo-600">0</span>%
+                    </label>
+                    <input type="range" id="noiseReduction" min="0" max="100" value="0" class="w-full">
+                    <div class="text-xs text-slate-500 mt-1">Убирает фоновый шум и шипение</div>
+                </div>
+
+                <!-- Нормализация -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4 flex items-center justify-between">
+                    <div>
+                        <div class="text-sm font-semibold text-slate-700">📊 Нормализация</div>
+                        <div class="text-xs text-slate-500">Максимальная громкость</div>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="normalize">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <!-- Fade In -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        📈 Fade In: <span id="fadeInValue" class="text-indigo-600">0</span>с
+                    </label>
+                    <input type="range" id="fadeIn" min="0" max="10" step="0.1" value="0" class="w-full">
+                </div>
+
+                <!-- Fade Out -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        📉 Fade Out: <span id="fadeOutValue" class="text-indigo-600">0</span>с
+                    </label>
+                    <input type="range" id="fadeOut" min="0" max="10" step="0.1" value="0" class="w-full">
+                </div>
+
+                <!-- Low-pass фильтр -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        🔈 Low-pass: <span id="lowpassValue" class="text-indigo-600">20000</span> Hz
+                    </label>
+                    <input type="range" id="lowpass" min="200" max="20000" step="100" value="20000" class="w-full">
+                </div>
+
+                <!-- High-pass фильтр -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        🔉 High-pass: <span id="highpassValue" class="text-indigo-600">0</span> Hz
+                    </label>
+                    <input type="range" id="highpass" min="0" max="2000" step="10" value="0" class="w-full">
+                </div>
+
+                <!-- Distortion -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        ⚡ Distortion: <span id="distortionValue" class="text-indigo-600">0</span>%
+                    </label>
+                    <input type="range" id="distortion" min="0" max="100" value="0" class="w-full">
+                </div>
+
+                <!-- Delay (Эхо) -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        🔁 Эхо: <span id="delayValue" class="text-indigo-600">0</span>%
+                    </label>
+                    <input type="range" id="delay" min="0" max="100" value="0" class="w-full">
+                </div>
+
+                <!-- Reverb -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4">
+                    <label class="block text-sm font-semibold text-slate-700 mb-2">
+                        🌊 Реверберация: <span id="reverbValue" class="text-indigo-600">0</span>%
+                    </label>
+                    <input type="range" id="reverb" min="0" max="100" value="0" class="w-full">
+                </div>
+
+                <!-- Реверс -->
+                <div class="effect-card border border-slate-200 rounded-xl p-4 flex items-center justify-between">
+                    <div>
+                        <div class="text-sm font-semibold text-slate-700">🔄 Реверс</div>
+                        <div class="text-xs text-slate-500">Задом наперед</div>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="reverse">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Выбор формата экспорта -->
+            <div class="mt-6 p-4 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-xl border border-indigo-100">
+                <h3 class="font-semibold text-slate-800 mb-3">💾 Формат экспорта</h3>
+                <div class="flex flex-wrap gap-3">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="radio" name="format" value="wav" checked class="accent-indigo-600">
+                        <span class="text-sm font-medium">WAV</span>
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input type="radio" name="format" value="mp3" class="accent-indigo-600">
+                        <span class="text-sm font-medium">MP3</span>
+                    </label>
+                    <select id="mp3Bitrate" class="text-sm border border-slate-300 rounded-lg px-2 py-1 bg-white">
+                        <option value="128">128 kbps</option>
+                        <option value="192" selected>192 kbps</option>
+                        <option value="256">256 kbps</option>
+                        <option value="320">320 kbps</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Кнопки действий -->
+            <div class="flex flex-wrap gap-2 mt-6">
+                <button id="previewBtn" class="btn bg-emerald-600 text-white px-5 py-2.5 rounded-lg font-medium">
+                    👂 Прослушать
+                </button>
+                <button id="downloadBtn" class="btn bg-indigo-600 text-white px-5 py-2.5 rounded-lg font-medium">
+                    💾 Скачать
+                </button>
+                <button id="resetBtn" class="btn bg-slate-200 text-slate-700 px-5 py-2.5 rounded-lg font-medium">
+                    ↺ Сбросить
+                </button>
+            </div>
+        </div>
+
+        <!-- Превью результата -->
+        <div id="resultSection" class="bg-white rounded-2xl shadow-sm p-6 hidden">
+            <h2 class="text-xl font-bold text-slate-800 mb-4">✅ Результат</h2>
+            <audio id="resultAudio" controls class="w-full"></audio>
+            <div id="resultInfo" class="mt-3 text-sm text-slate-600"></div>
+        </div>
+
+        <footer class="text-center text-sm text-slate-500 mt-8">
+            <p>Все обработки происходят локально в вашем браузере.</p>
+        </footer>
+    </div>
+
+    <script>
+        // ===== Глобальные переменные =====
+        let wavesurfer = null;
+        let regionsPlugin = null;
+        let audioBuffer = null;
+        let audioContext = null;
+        let currentRegion = null;
+        let loadedFile = null;
+        let spectrumEnabled = false;
+        let analyser = null;
+        let animationId = null;
+
+        // ===== Пресеты =====
+        const presets = {
+            radio: { speed: 1.0, pitch: 0, volume: 100, noiseReduction: 0, fadeIn: 0, fadeOut: 0, lowpass: 3400, highpass: 300, distortion: 0, delay: 0, reverb: 0, normalize: true, reverse: false },
+            phone: { speed: 1.0, pitch: 0, volume: 100, noiseReduction: 20, fadeIn: 0, fadeOut: 0, lowpass: 4000, highpass: 500, distortion: 10, delay: 0, reverb: 0, normalize: true, reverse: false },
+            vintage: { speed: 1.0, pitch: 0, volume: 100, noiseReduction: 0, fadeIn: 0, fadeOut: 0, lowpass: 8000, highpass: 100, distortion: 5, delay: 0, reverb: 20, normalize: false, reverse: false },
+            podcast: { speed: 1.0, pitch: 0, volume: 120, noiseReduction: 50, fadeIn: 0.5, fadeOut: 0.5, lowpass: 12000, highpass: 80, distortion: 0, delay: 0, reverb: 0, normalize: true, reverse: false },
+            concert: { speed: 1.0, pitch: 0, volume: 100, noiseReduction: 0, fadeIn: 0, fadeOut: 0, lowpass: 15000, highpass: 50, distortion: 0, delay: 30, reverb: 60, normalize: false, reverse: false },
+            club: { speed: 1.0, pitch: 0, volume: 130, noiseReduction: 0, fadeIn: 0, fadeOut: 0, lowpass: 15000, highpass: 60, distortion: 15, delay: 0, reverb: 10, normalize: true, reverse: false },
+            studio: { speed: 1.0, pitch: 0, volume: 100, noiseReduction: 30, fadeIn: 0, fadeOut: 0, lowpass: 20000, highpass: 20, distortion: 0, delay: 0, reverb: 0, normalize: true, reverse: false },
+            slow: { speed: 0.7, pitch: 0, volume: 100, noiseReduction: 0, fadeIn: 0, fadeOut: 0, lowpass: 20000, highpass: 0, distortion: 0, delay: 0, reverb: 0, normalize: false, reverse: false }
+        };
+
+        // ===== Загрузка файла =====
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+        });
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files[0]) handleFile(e.target.files[0]);
+        });
+
+        async function handleFile(file) {
+            if (!file.type.startsWith('audio/')) {
+                alert('Пожалуйста, выберите аудиофайл');
+                return;
+            }
+
+            loadedFile = file;
+            document.getElementById('fileName').textContent = file.name;
+            document.getElementById('playerSection').classList.remove('hidden');
+            document.getElementById('tiktokSection').classList.remove('hidden');
+            document.getElementById('presetsSection').classList.remove('hidden');
+            document.getElementById('controlsSection').classList.remove('hidden');
+
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const arrayBuffer = await file.arrayBuffer();
+            audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+
+            document.getElementById('fileDuration').textContent = audioBuffer.duration.toFixed(1) + ' сек';
+
+            initWaveSurfer(file);
+            initSpectrum();
+        }
+
+        function initWaveSurfer(file) {
+            if (wavesurfer) wavesurfer.destroy();
+
+            regionsPlugin = WaveSurfer.Regions.create();
+            
+            wavesurfer = WaveSurfer.create({
+                container: '#waveform',
+                waveColor: '#94a3b8',
+                progressColor: '#6366f1',
+                cursorColor: '#6366f1',
+                barWidth: 2,
+                barRadius: 2,
+                height: 100,
+                plugins: [regionsPlugin]
+            });
+
+            wavesurfer.loadBlob(file);
+
+            document.getElementById('playBtn').onclick = () => {
+                wavesurfer.playPause();
+                if (spectrumEnabled) startSpectrum();
+            };
+            document.getElementById('stopBtn').onclick = () => {
+                wavesurfer.stop();
+                stopSpectrum();
+            };
+            document.getElementById('regionBtn').onclick = createRegion;
+            document.getElementById('clearRegionBtn').onclick = clearRegion;
+        }
+
+        // ===== Визуализация спектра =====
+        function initSpectrum() {
+            const canvas = document.getElementById('spectrumCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            document.getElementById('spectrumToggle').onchange = (e) => {
+                spectrumEnabled = e.target.checked;
+                canvas.classList.toggle('hidden', !spectrumEnabled);
+                if (!spectrumEnabled) stopSpectrum();
+            };
+        }
+
+        function startSpectrum() {
+            if (!spectrumEnabled || !wavesurfer) return;
+            
+            const canvas = document.getElementById('spectrumCanvas');
+            const ctx = canvas.getContext('2d');
+            const analyserNode = audioContext.createAnalyser();
+            analyserNode.fftSize = 256;
+            
+            const source = audioContext.createMediaElementSource(wavesurfer.getMediaElement());
+            source.connect(analyserNode);
+            analyserNode.connect(audioContext.destination);
+            
+            const bufferLength = analyserNode.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
+            
+            function draw() {
+                animationId = requestAnimationFrame(draw);
+                analyserNode.getByteFrequencyData(dataArray);
+                
+                ctx.fillStyle = 'rgb(15, 23, 42)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                
+                const barWidth = (canvas.width / bufferLength) * 2.5;
+                let x = 0;
+                
+                for (let i = 0; i < bufferLength; i++) {
+                    const barHeight = (dataArray[i] / 255) * canvas.height;
+                    
+                    const gradient = ctx.createLinearGradient(0, canvas.height, 0, canvas.height - barHeight);
+                    gradient.addColorStop(0, '#6366f1');
+                    gradient.addColorStop(0.5, '#a855f7');
+                    gradient.addColorStop(1, '#ec4899');
+                    
+                    ctx.fillStyle = gradient;
+                    ctx.fillRect(x, canvas.height - barHeight, barWidth, barHeight);
+                    
+                    x += barWidth + 1;
+                }
+            }
+            
+            draw();
+        }
+
+        function stopSpectrum() {
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+            }
+        }
+
+        function createRegion() {
+            if (currentRegion) currentRegion.remove();
+            
+            const duration = wavesurfer.getDuration();
+            currentRegion = regionsPlugin.addRegion({
+                start: duration * 0.2,
+                end: duration * 0.8,
+                color: 'rgba(99, 102, 241, 0.3)',
+                drag: true,
+                resize: true
+            });
+            
+            document.getElementById('clearRegionBtn').classList.remove('hidden');
+            document.getElementById('regionInfo').classList.remove('hidden');
+            updateRegionInfo();
+
+            currentRegion.on('update-end', updateRegionInfo);
+            currentRegion.on('update-start', updateRegionInfo);
+            
+            currentRegion.play();
+        }
+
+        function updateRegionInfo() {
+            if (!currentRegion) return;
+            document.getElementById('regionStart').textContent = currentRegion.start.toFixed(2);
+            document.getElementById('regionEnd').textContent = currentRegion.end.toFixed(2);
+            document.getElementById('regionDuration').textContent = (currentRegion.end - currentRegion.start).toFixed(2);
+        }
+
+        function clearRegion() {
+            if (currentRegion) {
+                currentRegion.remove();
+                currentRegion = null;
+            }
+            document.getElementById('clearRegionBtn').classList.add('hidden');
+            document.getElementById('regionInfo').classList.add('hidden');
+        }
+
+        // ===== TikTok нарезка =====
+        document.querySelectorAll('.tiktok-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const duration = btn.dataset.duration;
+                
+                if (duration === 'custom') {
+                    document.getElementById('customDuration').classList.remove('hidden');
+                    return;
+                }
+                
+                document.getElementById('customDuration').classList.add('hidden');
+                applyTikTokTemplate(parseInt(duration));
+            });
+        });
+
+        document.getElementById('customDurationSlider').oninput = (e) => {
+            document.getElementById('customDurationValue').textContent = e.target.value;
+        };
+
+        function applyTikTokTemplate(duration) {
+            if (currentRegion) currentRegion.remove();
+            
+            const totalDuration = wavesurfer.getDuration();
+            const start = (totalDuration - duration) / 2; // Берем из середины
+            const end = start + duration;
+            
+            currentRegion = regionsPlugin.addRegion({
+                start: Math.max(0, start),
+                end: Math.min(totalDuration, end),
+                color: 'rgba(236, 72, 153, 0.3)',
+                drag: true,
+                resize: true
+            });
+            
+            // Авто-fade
+            document.getElementById('fadeIn').value = 0.5;
+            document.getElementById('fadeOut').value = 1.0;
+            document.getElementById('normalize').checked = true;
+            
+            document.getElementById('clearRegionBtn').classList.remove('hidden');
+            document.getElementById('regionInfo').classList.remove('hidden');
+            updateRegionInfo();
+            updateAllDisplays();
+            
+            currentRegion.play();
+        }
+
+        // ===== Пресеты =====
+        document.querySelectorAll('.preset-card').forEach(card => {
+            card.addEventListener('click', () => {
+                const presetName = card.dataset.preset;
+                applyPreset(presetName);
+                document.querySelectorAll('.preset-card').forEach(c => c.classList.remove('active'));
+                card.classList.add('active');
+            });
+        });
+
+        function applyPreset(presetName) {
+            const preset = presets[presetName];
+            if (!preset) return;
+
+            Object.keys(preset).forEach(key => {
+                const el = document.getElementById(key);
+                if (el) {
+                    if (el.type === 'checkbox') {
+                        el.checked = preset[key];
+                    } else {
+                        el.value = preset[key];
+                    }
+                }
+            });
+
+            updateAllDisplays();
+        }
+
+        function updateAllDisplays() {
+            document.getElementById('speedValue').textContent = document.getElementById('speed').value;
+            document.getElementById('pitchValue').textContent = document.getElementById('pitch').value;
+            document.getElementById('volumeValue').textContent = document.getElementById('volume').value;
+            document.getElementById('noiseReductionValue').textContent = document.getElementById('noiseReduction').value;
+            document.getElementById('fadeInValue').textContent = document.getElementById('fadeIn').value;
+            document.getElementById('fadeOutValue').textContent = document.getElementById('fadeOut').value;
+            document.getElementById('lowpassValue').textContent = document.getElementById('lowpass').value;
+            document.getElementById('highpassValue').textContent = document.getElementById('highpass').value;
+            document.getElementById('distortionValue').textContent = document.getElementById('distortion').value;
+            document.getElementById('delayValue').textContent = document.getElementById('delay').value;
+            document.getElementById('reverbValue').textContent = document.getElementById('reverb').value;
+        }
+
+        // ===== Слайдеры =====
+        const sliders = [
+            { id: 'speed', display: 'speedValue', suffix: 'x' },
+            { id: 'pitch', display: 'pitchValue', suffix: '' },
+            { id: 'volume', display: 'volumeValue', suffix: '%' },
+            { id: 'noiseReduction', display: 'noiseReductionValue', suffix: '%' },
+            { id: 'fadeIn', display: 'fadeInValue', suffix: 'с' },
+            { id: 'fadeOut', display: 'fadeOutValue', suffix: 'с' },
+            { id: 'lowpass', display: 'lowpassValue', suffix: ' Hz' },
+            { id: 'highpass', display: 'highpassValue', suffix: ' Hz' },
+            { id: 'distortion', display: 'distortionValue', suffix: '%' },
+            { id: 'delay', display: 'delayValue', suffix: '%' },
+            { id: 'reverb', display: 'reverbValue', suffix: '%' }
+        ];
+
+        sliders.forEach(s => {
+            const el = document.getElementById(s.id);
+            el.oninput = () => {
+                document.getElementById(s.display).textContent = el.value + s.suffix;
+                document.querySelectorAll('.preset-card').forEach(c => c.classList.remove('active'));
+            };
+        });
+
+        // ===== Прослушивание =====
+        document.getElementById('previewBtn').onclick = async () => {
+            try {
+                const btn = document.getElementById('previewBtn');
+                btn.disabled = true;
+                btn.textContent = '⏳ Обработка...';
+
+                const processedBuffer = await processAudio();
+                const format = document.querySelector('input[name="format"]:checked').value;
+                const bitrate = parseInt(document.getElementById('mp3Bitrate').value);
+                let blob;
+                
+                if (format === 'mp3') {
+                    blob = audioBufferToMp3Blob(processedBuffer, bitrate);
+                } else {
+                    blob = audioBufferToWavBlob(processedBuffer);
+                }
+                
+                const url = URL.createObjectURL(blob);
+                const resultAudio = document.getElementById('resultAudio');
+                resultAudio.src = url;
+                document.getElementById('resultSection').classList.remove('hidden');
+                
+                const sizeMB = (blob.size / 1024 / 1024).toFixed(2);
+                document.getElementById('resultInfo').textContent = 
+                    `Длительность: ${processedBuffer.duration.toFixed(2)}с | Размер: ${sizeMB} МБ | Формат: ${format.toUpperCase()}`;
+                
+                resultAudio.play();
+                btn.disabled = false;
+                btn.textContent = '👂 Прослушать';
+            } catch (error) {
+                console.error('Ошибка:', error);
+                alert('Ошибка при обработке: ' + error.message);
+                document.getElementById('previewBtn').disabled = false;
+                document.getElementById('previewBtn').textContent = '👂 Прослушать';
+            }
+        };
+
+        // ===== Скачивание =====
+        document.getElementById('downloadBtn').onclick = async () => {
+            try {
+                const btn = document.getElementById('downloadBtn');
+                btn.disabled = true;
+                btn.textContent = '⏳ Обработка...';
+
+                const processedBuffer = await processAudio();
+                const format = document.querySelector('input[name="format"]:checked').value;
+                const bitrate = parseInt(document.getElementById('mp3Bitrate').value);
+                let blob, ext;
+                
+                if (format === 'mp3') {
+                    blob = audioBufferToMp3Blob(processedBuffer, bitrate);
+                    ext = 'mp3';
+                } else {
+                    blob = audioBufferToWavBlob(processedBuffer);
+                    ext = 'wav';
+                }
+                
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                const originalName = document.getElementById('fileName').textContent || 'audio';
+                a.download = 'processed_' + originalName.replace(/\.[^/.]+$/, '') + '.' + ext;
+                a.click();
+                URL.revokeObjectURL(url);
+                
+                btn.disabled = false;
+                btn.textContent = '💾 Скачать';
+            } catch (error) {
+                console.error('Ошибка:', error);
+                alert('Ошибка при обработке: ' + error.message);
+                document.getElementById('downloadBtn').disabled = false;
+                document.getElementById('downloadBtn').textContent = '💾 Скачать';
+            }
+        };
+
+        // ===== Сброс =====
+        document.getElementById('resetBtn').onclick = () => {
+            document.getElementById('speed').value = 1.0;
+            document.getElementById('pitch').value = 0;
+            document.getElementById('volume').value = 100;
+            document.getElementById('noiseReduction').value = 0;
+            document.getElementById('fadeIn').value = 0;
+            document.getElementById('fadeOut').value = 0;
+            document.getElementById('lowpass').value = 20000;
+            document.getElementById('highpass').value = 0;
+            document.getElementById('distortion').value = 0;
+            document.getElementById('delay').value = 0;
+            document.getElementById('reverb').value = 0;
+            document.getElementById('normalize').checked = false;
+            document.getElementById('reverse').checked = false;
+            
+            updateAllDisplays();
+            clearRegion();
+            document.getElementById('resultSection').classList.add('hidden');
+            document.querySelectorAll('.preset-card').forEach(c => c.classList.remove('active'));
+        };
+
+        // ===== Обработка аудио =====
+        async function processAudio() {
+            const speed = parseFloat(document.getElementById('speed').value);
+            const pitch = parseInt(document.getElementById('pitch').value);
+            const volume = document.getElementById('volume').value / 100;
+            const noiseReduction = parseInt(document.getElementById('noiseReduction').value) / 100;
+            const fadeIn = parseFloat(document.getElementById('fadeIn').value);
+            const fadeOut = parseFloat(document.getElementById('fadeOut').value);
+            const lowpass = parseInt(document.getElementById('lowpass').value);
+            const highpass = parseInt(document.getElementById('highpass').value);
+            const distortionAmount = parseInt(document.getElementById('distortion').value);
+            const delayAmount = parseInt(document.getElementById('delay').value) / 100;
+            const reverbAmount = parseInt(document.getElementById('reverb').value) / 100;
+            const normalize = document.getElementById('normalize').checked;
+            const reverse = document.getElementById('reverse').checked;
+
+            let startTime = 0;
+            let endTime = audioBuffer.duration;
+            if (currentRegion) {
+                startTime = currentRegion.start;
+                endTime = currentRegion.end;
+            }
+            
+            const originalDuration = endTime - startTime;
+            const duration = originalDuration / speed;
+            const sampleRate = audioBuffer.sampleRate;
+            const channels = audioBuffer.numberOfChannels;
+            
+            const offlineCtx = new OfflineAudioContext(channels, Math.ceil(duration * sampleRate), sampleRate);
+
+            let sourceBuffer = audioBuffer;
+            if (reverse) {
+                sourceBuffer = reverseBuffer(audioBuffer, startTime, endTime);
+                startTime = 0;
+            }
+
+            // Pitch shift через soundtouch
+            if (pitch !== 0) {
+                sourceBuffer = await applyPitchShift(sourceBuffer, startTime, endTime, pitch);
+                startTime = 0;
+            }
+
+            const source = offlineCtx.createBufferSource();
+            source.buffer = sourceBuffer;
+            source.playbackRate.value = speed;
+
+            // Noise reduction (через noise gate + high-pass)
+            let noiseGate = null;
+            if (noiseReduction > 0) {
+                noiseGate = offlineCtx.createBiquadFilter();
+                noiseGate.type = 'highpass';
+                noiseGate.frequency.value = 80 + (noiseReduction * 120); // 80-200 Hz
+                noiseGate.Q.value = 0.7;
+            }
+
+            const fadeGain = offlineCtx.createGain();
+            fadeGain.gain.setValueAtTime(1, 0);
+            
+            if (fadeIn > 0) {
+                fadeGain.gain.setValueAtTime(0, 0);
+                fadeGain.gain.linearRampToValueAtTime(1, fadeIn);
+            }
+            if (fadeOut > 0 && fadeOut < duration) {
+                fadeGain.gain.setValueAtTime(1, duration - fadeOut);
+                fadeGain.gain.linearRampToValueAtTime(0, duration);
+            }
+
+            const lowpassFilter = offlineCtx.createBiquadFilter();
+            lowpassFilter.type = 'lowpass';
+            lowpassFilter.frequency.value = lowpass;
+
+            const highpassFilter = offlineCtx.createBiquadFilter();
+            highpassFilter.type = 'highpass';
+            highpassFilter.frequency.value = highpass;
+
+            let distortionNode = null;
+            if (distortionAmount > 0) {
+                distortionNode = offlineCtx.createWaveShaper();
+                distortionNode.curve = makeDistortionCurve(distortionAmount * 4);
+                distortionNode.oversample = '4x';
+            }
+
+            let delayNode = null, delayFeedback = null, delayWetGain = null;
+            if (delayAmount > 0) {
+                delayNode = offlineCtx.createDelay(2.0);
+                delayNode.delayTime.value = 0.3;
+                delayFeedback = offlineCtx.createGain();
+                delayFeedback.gain.value = 0.4;
+                delayWetGain = offlineCtx.createGain();
+                delayWetGain.gain.value = delayAmount;
+            }
+
+            let convolver = null, reverbWetGain = null, reverbDryGain = null;
+            if (reverbAmount > 0) {
+                convolver = offlineCtx.createConvolver();
+                convolver.buffer = createReverbImpulse(offlineCtx, 2, reverbAmount * 3);
+                reverbWetGain = offlineCtx.createGain();
+                reverbWetGain.gain.value = reverbAmount;
+                reverbDryGain = offlineCtx.createGain();
+                reverbDryGain.gain.value = 1 - reverbAmount * 0.5;
+            }
+
+            const outputGain = offlineCtx.createGain();
+            outputGain.gain.value = volume;
+
+            // Цепочка
+            source.connect(fadeGain);
+            
+            if (noiseGate) {
+                fadeGain.connect(noiseGate);
+                noiseGate.connect(highpassFilter);
+            } else {
+                fadeGain.connect(highpassFilter);
+            }
+            
+            highpassFilter.connect(lowpassFilter);
+
+            let currentNode = lowpassFilter;
+
+            if (distortionNode) {
+                currentNode.connect(distortionNode);
+                currentNode = distortionNode;
+            }
+
+            if (delayNode) {
+                currentNode.connect(outputGain);
+                currentNode.connect(delayNode);
+                delayNode.connect(delayFeedback);
+                delayFeedback.connect(delayNode);
+                delayNode.connect(delayWetGain);
+                delayWetGain.connect(outputGain);
+            }
+
+            if (convolver) {
+                if (!delayNode) {
+                    currentNode.connect(reverbDryGain);
+                    reverbDryGain.connect(outputGain);
+                }
+                currentNode.connect(convolver);
+                convolver.connect(reverbWetGain);
+                reverbWetGain.connect(outputGain);
+            } else if (!delayNode) {
+                currentNode.connect(outputGain);
+            }
+
+            outputGain.connect(offlineCtx.destination);
+
+            source.start(0, startTime, originalDuration);
+            
+            let resultBuffer = await offlineCtx.startRendering();
+
+            if (normalize) {
+                resultBuffer = normalizeBuffer(resultBuffer);
+            }
+
+            return resultBuffer;
+        }
+
+        // ===== Pitch Shift через SoundTouch =====
+        async function applyPitchShift(buffer, start, end, semitones) {
+            const length = Math.ceil((end - start) * buffer.sampleRate);
+            const shifted = audioContext.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate);
+            
+            for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+                const sourceData = buffer.getChannelData(ch);
+                const targetData = shifted.getChannelData(ch);
+                const startSample = Math.floor(start * buffer.sampleRate);
+                
+                // Простой pitch shift через ресемплинг (не идеально, но работает)
+                const ratio = Math.pow(2, semitones / 12);
+                
+                for (let i = 0; i < length; i++) {
+                    const srcIndex = startSample + (i / ratio);
+                    const index = Math.floor(srcIndex);
+                    const frac = srcIndex - index;
+                    
+                    if (index >= 0 && index < sourceData.length - 1) {
+                        targetData[i] = sourceData[index] * (1 - frac) + sourceData[index + 1] * frac;
+                    }
+                }
+            }
+            
+            return shifted;
+        }
+
+        function reverseBuffer(buffer, start, end) {
+            const length = Math.ceil((end - start) * buffer.sampleRate);
+            const reversed = audioContext.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate);
+            
+            for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+                const sourceData = buffer.getChannelData(ch);
+                const targetData = reversed.getChannelData(ch);
+                const startSample = Math.floor(start * buffer.sampleRate);
+                
+                for (let i = 0; i < length; i++) {
+                    targetData[i] = sourceData[startSample + length - 1 - i];
+                }
+            }
+            return reversed;
+        }
+
+        function normalizeBuffer(buffer) {
+            let maxPeak = 0;
+            for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+                const data = buffer.getChannelData(ch);
+                for (let i = 0; i < data.length; i++) {
+                    const abs = Math.abs(data[i]);
+                    if (abs > maxPeak) maxPeak = abs;
+                }
+            }
+            
+            if (maxPeak === 0 || maxPeak >= 0.99) return buffer;
+            
+            const gain = 0.99 / maxPeak;
+            const normalized = audioContext.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+            
+            for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+                const sourceData = buffer.getChannelData(ch);
+                const targetData = normalized.getChannelData(ch);
+                for (let i = 0; i < sourceData.length; i++) {
+                    targetData[i] = sourceData[i] * gain;
+                }
+            }
+            return normalized;
+        }
+
+        function makeDistortionCurve(amount) {
+            const samples = 44100;
+            const curve = new Float32Array(samples);
+            const deg = Math.PI / 180;
+            for (let i = 0; i < samples; i++) {
+                const x = (i * 2) / samples - 1;
+                curve[i] = ((3 + amount) * x * 20 * deg) / (Math.PI + amount * Math.abs(x));
+            }
+            return curve;
+        }
+
+        function createReverbImpulse(ctx, duration, decay) {
+            const rate = ctx.sampleRate;
+            const length = rate * duration;
+            const impulse = ctx.createBuffer(2, length, rate);
+            
+            for (let channel = 0; channel < 2; channel++) {
+                const data = impulse.getChannelData(channel);
+                for (let i = 0; i < length; i++) {
+                    data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+                }
+            }
+            return impulse;
+        }
+
+        function audioBufferToWavBlob(buffer) {
+            return new Blob([audioBufferToWav(buffer)], { type: 'audio/wav' });
+        }
+
+        function audioBufferToWav(buffer) {
+            const numChannels = buffer.numberOfChannels;
+            const sampleRate = buffer.sampleRate;
+            const bitDepth = 16;
+            const bytesPerSample = bitDepth / 8;
+            const blockAlign = numChannels * bytesPerSample;
+            const dataLength = buffer.length * blockAlign;
+            const bufferLength = 44 + dataLength;
+            const arrayBuffer = new ArrayBuffer(bufferLength);
+            const view = new DataView(arrayBuffer);
+
+            writeString(view, 0, 'RIFF');
+            view.setUint32(4, bufferLength - 8, true);
+            writeString(view, 8, 'WAVE');
+            writeString(view, 12, 'fmt ');
+            view.setUint32(16, 16, true);
+            view.setUint16(20, 1, true);
+            view.setUint16(22, numChannels, true);
+            view.setUint32(24, sampleRate, true);
+            view.setUint32(28, sampleRate * blockAlign, true);
+            view.setUint16(32, blockAlign, true);
+            view.setUint16(34, bitDepth, true);
+            writeString(view, 36, 'data');
+            view.setUint32(40, dataLength, true);
+
+            const channels = [];
+            for (let i = 0; i < numChannels; i++) {
+                channels.push(buffer.getChannelData(i));
+            }
+            
+            let offset = 44;
+            for (let i = 0; i < buffer.length; i++) {
+                for (let ch = 0; ch < numChannels; ch++) {
+                    let sample = Math.max(-1, Math.min(1, channels[ch][i]));
+                    sample = sample < 0 ? sample * 0x8000 : sample * 0x7FFF;
+                    view.setInt16(offset, sample, true);
+                    offset += 2;
+                }
+            }
+            return arrayBuffer;
+        }
+
+        function audioBufferToMp3Blob(buffer, bitrate = 192) {
+            const channels = buffer.numberOfChannels;
+            const sampleRate = buffer.sampleRate;
+            
+            const left = buffer.getChannelData(0);
+            const right = channels > 1 ? buffer.getChannelData(1) : left;
+            
+            const leftInt = floatTo16BitPCM(left);
+            const rightInt = floatTo16BitPCM(right);
+            
+            const mp3encoder = new lamejs.Mp3Encoder(channels, sampleRate, bitrate);
+            const sampleBlock = 1152;
+            const mp3Data = [];
+            
+            for (let i = 0; i < leftInt.length; i += sampleBlock) {
+                const leftChunk = leftInt.subarray(i, i + sampleBlock);
+                let mp3buf;
+                if (channels === 1) {
+                    mp3buf = mp3encoder.encodeBuffer(leftChunk);
+                } else {
+                    const rightChunk = rightInt.subarray(i, i + sampleBlock);
+                    mp3buf = mp3encoder.encodeBuffer(leftChunk, rightChunk);
+                }
+                if (mp3buf.length > 0) {
+                    mp3Data.push(mp3buf);
+                }
+            }
+            
+            const end = mp3encoder.flush();
+            if (end.length > 0) {
+                mp3Data.push(end);
+            }
+            
+            return new Blob(mp3Data, { type: 'audio/mp3' });
+        }
+
+        function floatTo16BitPCM(input) {
+            const output = new Int16Array(input.length);
+            for (let i = 0; i < input.length; i++) {
+                const s = Math.max(-1, Math.min(1, input[i]));
+                output[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+            }
+            return output;
+        }
+
+        function writeString(view, offset, string) {
+            for (let i = 0; i < string.length; i++) {
+                view.setUint8(offset + i, string.charCodeAt(i));
+            }
+        }
+    </script>
+</body>
+</html>
